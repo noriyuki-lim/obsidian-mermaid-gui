@@ -8,6 +8,7 @@ import {
 import { EditorActions } from "./EditorActions";
 import { useEditorHost, useT } from "./EditorHostContext";
 import { blurFocusedEditableOnEscape, blurOnEscape, isEditableShortcutTarget } from "./keyboard";
+import { handleIndentKeyDown } from "./textIndent";
 import type { DiagramKind } from "../core/diagram-kind";
 import { loadNumber, previewRatioKey, saveNumber, sideRatioKey } from "./layoutPrefs";
 
@@ -408,7 +409,14 @@ export const EditorShell = ({
               }
             : undefined
         }
-        onKeyDown={editable ? blurOnEscape : undefined}
+        onKeyDown={
+          editable
+            ? (e) => {
+                blurOnEscape(e);
+                handleIndentKeyDown(e);
+              }
+            : undefined
+        }
         onBlur={
           editable
             ? () => {
