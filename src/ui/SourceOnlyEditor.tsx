@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { EditorShell } from "./EditorShell";
 import { useT } from "./EditorHostContext";
 import type { DiagramKind } from "../core/diagram-kind";
+import { handleIndentKeyDown } from "./textIndent";
 
 interface Props {
   /** Raw Mermaid block body (without fences, GUI metadata already stripped). */
@@ -52,6 +53,7 @@ export const SourceOnlyEditor = ({ initialSource, onSave, onCancel, renderMermai
         className="mge-source-only-textarea"
         value={source}
         onChange={(e) => setSource(e.target.value)}
+        onKeyDown={handleIndentKeyDown}
         spellCheck={false}
         autoComplete="off"
         autoCorrect="off"
