@@ -137,3 +137,71 @@ describe("generateClassDiagram", () => {
     });
   });
 });
+
+describe("generateClassDiagram — labels, cssClass, objects", () => {
+  it("writes label and cssClass on the declaration line of a block", () => {
+    const ir: ClassDiagramIR = {
+      kind: "classDiagram",
+      items: [
+        { type: "class", name: "alice", label: "alice : Person", cssClass: "object" },
+        { type: "member", className: "alice", visibility: "", text: "age = 42", isMethod: false },
+      ],
+    };
+    const out = generateClassDiagram(ir);
+    expect(out).toContain('  class alice["alice : Person"]:::object {\n    age = 42\n  }');
+  });
+
+  it("writes annotation of a labelled class inside its block", () => {
+    const ir: ClassDiagramIR = {
+      kind: "classDiagram",
+      items: [{ type: "class", name: "Shape", label: "Shape", annotation: "interface" }],
+    };
+    expect(generateClassDiagram(ir)).toContain('  class Shape["Shape"] {\n    <<interface>>\n  }');
+  });
+
+  it("writes a labelled object without values on one line", () => {
+    const ir: ClassDiagramIR = {
+      kind: "classDiagram",
+      items: [{ type: "class", name: "bob", label: "bob : Person", cssClass: "object" }],
+    };
+    expect(generateClassDiagram(ir)).toContain('  class bob["bob : Person"]:::object\n');
+  });
+
+  it("round-trips an object diagram unchanged", () => {
+    const src = [
+      "classDiagram",
+      '  class heiner["heiner : Spieler"]:::object',
+      "  heiner : kontostand = 95",
+      "  heiner : wetteinsatz = 5",
+      '  heiner : vorhersage = "gerade"',
+      '  class lukas["lukas : Spieler"]:::object',
+      "  lukas : kontostand = 111",
+      '  class vlad["vlad : Spielleiter"]:::object',
+      "  vlad : augensumme = 6",
+      "  vlad --> heiner : spieler1",
+      "  vlad --> lukas : spieler2",
+      "",
+    ].join("\n");
+    const r = parseClassDiagram(src);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const out = generateClassDiagram(r.ir);
+    // relations come after classes in the generator's output order
+    const r2 = parseClassDiagram(out);
+    expect(r2.ok && r2.ir.items.some((i) => i.type === "raw")).toBe(false);
+    expect(roundTrip(src)).toEqual(r.ir);
+    expect(out).toContain('class heiner["heiner : Spieler"]:::object {');
+    expect(out).toContain('    vorhersage = "gerade"');
+  });
+
+  it("leaves plain classes in block form", () => {
+    const ir: ClassDiagramIR = {
+      kind: "classDiagram",
+      items: [
+        { type: "class", name: "Duck" },
+        { type: "member", className: "Duck", visibility: "+", text: "swim()", isMethod: true },
+      ],
+    };
+    expect(generateClassDiagram(ir)).toContain("class Duck {");
+  });
+});

@@ -1,4 +1,12 @@
-import type { ClassDiagramIR, ClassMember } from "./ir-types";
+import type { ClassDef, ClassDiagramIR, ClassMember } from "./ir-types";
+
+/** `["label"]` and `:::cssClass` suffix for a class declaration line. */
+const classHeaderSuffix = (def: ClassDef): string => {
+  let out = "";
+  if (def.label !== undefined) out += `["${def.label.replace(/"/g, "'")}"]`;
+  if (def.cssClass) out += `:::${def.cssClass}`;
+  return out;
+};
 
 /**
  * Generate Mermaid classDiagram source from ClassDiagramIR.
@@ -7,6 +15,8 @@ import type { ClassDiagramIR, ClassMember } from "./ir-types";
  * then notes, then raw lines — all in the order they appear in `ir.items`.
  * Members are rendered inside their class block; standalone member items
  * in the list are skipped (they were already emitted inside the block).
+ * Label and cssClass go on the declaration line:
+ * `class Name["label"]:::cssClass { ... }` (accepted by Mermaid and Pele).
  */
 export const generateClassDiagram = (ir: ClassDiagramIR): string => {
   const lines: string[] = ["classDiagram"];
@@ -33,15 +43,16 @@ export const generateClassDiagram = (ir: ClassDiagramIR): string => {
         classesRendered.add(item.name);
         const members = classMembers.get(item.name) ?? [];
         const annotation = item.annotation ?? classAnnotations.get(item.name);
+        const header = `  class ${item.name}${classHeaderSuffix(item)}`;
         if (members.length > 0 || annotation) {
-          lines.push(`  class ${item.name} {`);
+          lines.push(`${header} {`);
           if (annotation) lines.push(`    <<${annotation}>>`);
           for (const m of members) {
             lines.push(`    ${m.visibility}${m.text}`);
           }
           lines.push(`  }`);
         } else {
-          lines.push(`  class ${item.name}`);
+          lines.push(header);
         }
         break;
       }

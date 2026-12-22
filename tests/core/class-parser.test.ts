@@ -193,3 +193,66 @@ describe("parseClassDiagram", () => {
     });
   });
 });
+
+describe("parseClassDiagram — labels, cssClass, objects", () => {
+  const classOf = (src: string, name: string) => {
+    const r = parseClassDiagram(src);
+    if (!r.ok) throw new Error("parse failed");
+    return r.ir.items.find((i) => i.type === "class" && i.name === name);
+  };
+
+  it("parses a quoted label", () => {
+    expect(classOf('classDiagram\n  class Animal["Animal with a label"]', "Animal")).toMatchObject({
+      label: "Animal with a label",
+    });
+  });
+
+  it("parses label plus :::cssClass on a one-line declaration", () => {
+    const src = 'classDiagram\n  class alice["alice : Person"]:::object';
+    const r = parseClassDiagram(src);
+    expect(r.ok && r.ir.items.some((i) => i.type === "raw")).toBe(false);
+    expect(classOf(src, "alice")).toMatchObject({ label: "alice : Person", cssClass: "object" });
+  });
+
+  it("parses :::cssClass on a block declaration", () => {
+    const src = "classDiagram\n  class Duck:::highlight {\n    +swim()\n  }";
+    expect(classOf(src, "Duck")).toMatchObject({ cssClass: "highlight" });
+  });
+
+  it("attaches inline members to a previously labelled object", () => {
+    const src = [
+      "classDiagram",
+      '  class alice["alice : Person"]:::object',
+      "  alice : age = 42",
+      '  alice : name = "Alice"',
+    ].join("\n");
+    const r = parseClassDiagram(src);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.ir.items.filter((i) => i.type === "class")).toHaveLength(1);
+    const members = r.ir.items.filter((i) => i.type === "member");
+    expect(members.map((m) => m.type === "member" && m.text)).toEqual(["age = 42", 'name = "Alice"']);
+  });
+
+  it("merges a later label declaration into an implicit class", () => {
+    const src = 'classDiagram\n  bob : age = 7\n  class bob["bob : Person"]:::object';
+    expect(classOf(src, "bob")).toMatchObject({ label: "bob : Person", cssClass: "object" });
+  });
+
+  it("parses cssClass statements for several classes", () => {
+    const src = 'classDiagram\n  class A\n  class B\n  cssClass "A,B" object';
+    expect(classOf(src, "A")).toMatchObject({ cssClass: "object" });
+    expect(classOf(src, "B")).toMatchObject({ cssClass: "object" });
+  });
+
+  it("keeps a conflicting cssClass statement as raw", () => {
+    const r = parseClassDiagram('classDiagram\n  class A:::one\n  cssClass "A" two');
+    expect(r.ok && r.ir.items.some((i) => i.type === "raw")).toBe(true);
+  });
+
+  it("parses a standalone annotation line", () => {
+    expect(classOf("classDiagram\n  class Shape\n  <<interface>> Shape", "Shape")).toMatchObject({
+      annotation: "interface",
+    });
+  });
+});

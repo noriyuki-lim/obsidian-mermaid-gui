@@ -3,6 +3,8 @@ import { parseClassDiagram } from "../../core/class/parser";
 import { generateClassDiagram } from "../../core/class/generator";
 import { EditorShell, type SourceEditOutcome } from "../EditorShell";
 import { useT } from "../EditorHostContext";
+import { OBJECT_CSS_CLASS } from "../../core/class/ir-types";
+import { objectValueLines } from "../../core/class/objects";
 import type {
   ClassDiagramItem,
   ClassNote,
@@ -24,8 +26,28 @@ interface ClassState {
   id: string;
   name: string;
   annotation: string;
+  /** Display label (`class Name["label"]`); undefined = none. */
+  label?: string;
+  /** `:::cssClass`; OBJECT_CSS_CLASS turns the card into a UML object. */
+  cssClass?: string;
+  /**
+   * Objects only: class whose attributes pre-filled `members`. Cleared as soon
+   * as the user edits a value, so later type changes never overwrite input.
+   */
+  autoFrom?: string;
   members: Array<{ id: string; visibility: Visibility; text: string; isMethod: boolean }>;
 }
+
+const isObject = (c: Pick<ClassState, "cssClass">) => c.cssClass === OBJECT_CSS_CLASS;
+
+/** Split an object label `name : Type` into its parts. */
+const splitObjectLabel = (label: string | undefined): { name: string; type: string } | null => {
+  if (label === undefined) return null;
+  const m = /^(.*?)\s*:\s*(.*)$/.exec(label);
+  return m ? { name: m[1], type: m[2] } : { name: label, type: "" };
+};
+
+const objectLabel = (name: string, type: string) => (type ? `${name} : ${type}` : name);
 
 let _idCounter = 0;
 const uid = () => String(++_idCounter);
@@ -68,9 +90,19 @@ const initState = (items: ClassDiagramItem[]) => {
   for (const item of items) {
     if (item.type === "class") {
       if (!classMap.has(item.name)) {
-        classMap.set(item.name, { id: uid(), name: item.name, annotation: item.annotation ?? "", members: [] });
-      } else if (item.annotation) {
-        classMap.get(item.name)!.annotation = item.annotation;
+        classMap.set(item.name, {
+          id: uid(),
+          name: item.name,
+          annotation: item.annotation ?? "",
+          label: item.label,
+          cssClass: item.cssClass,
+          members: [],
+        });
+      } else {
+        const existing = classMap.get(item.name)!;
+        if (item.annotation) existing.annotation = item.annotation;
+        if (item.label !== undefined) existing.label = item.label;
+        if (item.cssClass) existing.cssClass = item.cssClass;
       }
     } else if (item.type === "member") {
       if (!classMap.has(item.className)) {
@@ -111,7 +143,13 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
   const currentSource = useMemo(() => {
     const items: ClassDiagramItem[] = [];
     for (const cls of classes) {
-      items.push({ type: "class", name: cls.name, annotation: cls.annotation || undefined });
+      items.push({
+        type: "class",
+        name: cls.name,
+        annotation: cls.annotation || undefined,
+        label: cls.label,
+        cssClass: cls.cssClass || undefined,
+      });
       for (const m of cls.members) {
         items.push({ type: "member", className: cls.name, visibility: m.visibility, text: m.text, isMethod: m.isMethod });
       }
@@ -145,17 +183,82 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
     setClasses((prev) => [...prev, { id: uid(), name: `Class${prev.length + 1}`, annotation: "", members: [] }]);
   };
 
+  const addObject = () => {
+    setClasses((prev) => {
+      const name = `object${prev.filter(isObject).length + 1}`;
+      return [...prev, { id: uid(), name, annotation: "", label: objectLabel(name, ""), cssClass: OBJECT_CSS_CLASS, members: [] }];
+    });
+  };
+
   const deleteClass = (id: string) => setClasses((prev) => prev.filter((c) => c.id !== id));
 
-  const updateClass = (id: string, patch: Partial<Pick<ClassState, "name" | "annotation">>) => {
+  const updateClass = (id: string, patch: Partial<Pick<ClassState, "name" | "annotation" | "label" | "cssClass">>) => {
     setClasses((prev) => prev.map((c) => c.id === id ? { ...c, ...patch } : c));
+  };
+
+  /** Rename a class; an object's label follows when it still starts with the old name. */
+  const renameClass = (cls: ClassState, name: string) => {
+    const parts = isObject(cls) ? splitObjectLabel(cls.label) : null;
+    if (parts && parts.name === cls.name) {
+      updateClass(cls.id, { name, label: objectLabel(name, parts.type) });
+    } else {
+      updateClass(cls.id, { name });
+    }
+  };
+
+  /**
+   * Set an object's class. While the object has no values of its own, its
+   * values are pre-filled from the attributes of that class (if it exists).
+   */
+  const setObjectType = (cls: ClassState, type: string) => {
+    const parts = splitObjectLabel(cls.label);
+    const label = objectLabel(parts?.name || cls.name, type.trim());
+    const source = classes.find((c) => !isObject(c) && c.name === type.trim());
+    const prefill = cls.members.length === 0 || cls.autoFrom !== undefined;
+    setClasses((prev) =>
+      prev.map((c) => {
+        if (c.id !== cls.id) return c;
+        if (!prefill) return { ...c, label };
+        const lines = source ? objectValueLines(source.members) : [];
+        return {
+          ...c,
+          label,
+          autoFrom: lines.length > 0 ? source!.name : undefined,
+          members: lines.map((text) => ({ id: uid(), visibility: "" as Visibility, text, isMethod: false })),
+        };
+      }),
+    );
+  };
+
+  /** Switch a card between class and UML object (instance). */
+  const setKind = (cls: ClassState, kind: "class" | "object") => {
+    if (kind === "object") {
+      updateClass(cls.id, {
+        cssClass: OBJECT_CSS_CLASS,
+        annotation: "",
+        label: cls.label ?? objectLabel(cls.name, ""),
+      });
+    } else {
+      const parts = splitObjectLabel(cls.label);
+      const derived = parts !== null && parts.name === cls.name;
+      updateClass(cls.id, { cssClass: undefined, label: derived ? undefined : cls.label });
+    }
   };
 
   const addMember = (classId: string) => {
     setClasses((prev) =>
       prev.map((c) =>
         c.id === classId
-          ? { ...c, members: [...c.members, { id: uid(), visibility: "+", text: "attribute", isMethod: false }] }
+          ? {
+              ...c,
+              autoFrom: undefined,
+              members: [
+                ...c.members,
+                isObject(c)
+                  ? { id: uid(), visibility: "", text: "attribute = value", isMethod: false }
+                  : { id: uid(), visibility: "+", text: "attribute", isMethod: false },
+              ],
+            }
           : c,
       ),
     );
@@ -165,7 +268,7 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
     setClasses((prev) =>
       prev.map((c) =>
         c.id === classId
-          ? { ...c, members: c.members.map((m) => m.id === memberId ? { ...m, ...patch } : m) }
+          ? { ...c, autoFrom: undefined, members: c.members.map((m) => m.id === memberId ? { ...m, ...patch } : m) }
           : c,
       ),
     );
@@ -174,7 +277,7 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
   const deleteMember = (classId: string, memberId: string) => {
     setClasses((prev) =>
       prev.map((c) =>
-        c.id === classId ? { ...c, members: c.members.filter((m) => m.id !== memberId) } : c,
+        c.id === classId ? { ...c, autoFrom: undefined, members: c.members.filter((m) => m.id !== memberId) } : c,
       ),
     );
   };
@@ -199,6 +302,88 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
   };
   const deleteNote = (idx: number) => setNotes((prev) => prev.filter((_, i) => i !== idx));
 
+  const plainClasses = classes.filter((c) => !isObject(c));
+  const objects = classes.filter(isObject);
+
+  const renderCard = (cls: ClassState) => (
+    <div key={cls.id} className="mge-cls-card">
+      {/* Class header */}
+      <div className="mge-cls-card-header">
+        <select
+          className="mge-seq-select mge-cls-kind-select"
+          value={isObject(cls) ? "object" : "class"}
+          onChange={(e) => setKind(cls, e.target.value as "class" | "object")}
+          title="class or object (instance)"
+        >
+          <option value="class">class</option>
+          <option value="object">object</option>
+        </select>
+        <input
+          className={isObject(cls) ? "mge-seq-input mge-cls-object-name" : "mge-seq-input"}
+          value={cls.name}
+          onChange={(e) => renameClass(cls, e.target.value)}
+          placeholder={isObject(cls) ? "objectName" : "ClassName"}
+        />
+        {isObject(cls) ? (
+          <>
+            <span className="mge-seq-row-label">:</span>
+            <input
+              className="mge-seq-input"
+              list={`mge-cls-types-${cls.id}`}
+              value={splitObjectLabel(cls.label)?.type ?? ""}
+              onChange={(e) => setObjectType(cls, e.target.value)}
+              placeholder="ClassName"
+            />
+            <datalist id={`mge-cls-types-${cls.id}`}>
+              {plainClasses.map((c) => <option key={c.id} value={c.name} />)}
+            </datalist>
+          </>
+        ) : (
+          <select
+            className="mge-seq-select"
+            value={cls.annotation}
+            onChange={(e) => updateClass(cls.id, { annotation: e.target.value })}
+          >
+            {ANNOTATIONS.map((a) => (
+              <option key={a} value={a}>{a ? `<<${a}>>` : "(annotation)"}</option>
+            ))}
+          </select>
+        )}
+        <button className="mge-seq-btn mge-seq-btn-sm mge-seq-btn-danger" onClick={() => deleteClass(cls.id)}>×</button>
+      </div>
+      {/* Members */}
+      {cls.members.map((m) => (
+        <div key={m.id} className="mge-cls-member-row">
+          {!isObject(cls) && (
+            <select
+              className="mge-seq-select mge-cls-vis-select"
+              value={m.visibility}
+              onChange={(e) => updateMember(cls.id, m.id, { visibility: e.target.value as Visibility })}
+            >
+              {VISIBILITIES.map(({ v, label }) => <option key={v} value={v}>{label}</option>)}
+            </select>
+          )}
+          <input
+            className="mge-seq-input mge-seq-input-wide"
+            value={m.text}
+            onChange={(e) => {
+              const text = e.target.value;
+              updateMember(cls.id, m.id, { text, isMethod: text.includes("(") });
+            }}
+            placeholder={isObject(cls) ? "attribute = value" : "type name  or  method()"}
+          />
+          <button className="mge-seq-btn mge-seq-btn-sm mge-seq-btn-danger" onClick={() => deleteMember(cls.id, m.id)}>×</button>
+        </div>
+      ))}
+      {/* Add member footer */}
+      <div className="mge-cls-card-footer">
+        <button className="mge-seq-btn mge-seq-btn-sm" onClick={() => addMember(cls.id)}>
+          {isObject(cls) ? "+ value" : "+ member"}
+        </button>
+      </div>
+    </div>
+  );
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
@@ -222,57 +407,20 @@ export const ClassEditor = ({ initialSource, onSave, onCancel, renderMermaid }: 
               <button className="mge-seq-btn mge-seq-btn-sm" onClick={addClass}>+ class</button>
             </div>
           </div>
-          {classes.length === 0 && <p className="mge-seq-empty">{t.classDiagram.classesEmpty}</p>}
-          {classes.map((cls) => (
-            <div key={cls.id} className="mge-cls-card">
-              {/* Class header */}
-              <div className="mge-cls-card-header">
-                <span className="mge-seq-badge">class</span>
-                <input
-                  className="mge-seq-input"
-                  value={cls.name}
-                  onChange={(e) => updateClass(cls.id, { name: e.target.value })}
-                  placeholder="ClassName"
-                />
-                <select
-                  className="mge-seq-select"
-                  value={cls.annotation}
-                  onChange={(e) => updateClass(cls.id, { annotation: e.target.value })}
-                >
-                  {ANNOTATIONS.map((a) => (
-                    <option key={a} value={a}>{a ? `<<${a}>>` : "(annotation)"}</option>
-                  ))}
-                </select>
-                <button className="mge-seq-btn mge-seq-btn-sm mge-seq-btn-danger" onClick={() => deleteClass(cls.id)}>×</button>
-              </div>
-              {/* Members */}
-              {cls.members.map((m) => (
-                <div key={m.id} className="mge-cls-member-row">
-                  <select
-                    className="mge-seq-select mge-cls-vis-select"
-                    value={m.visibility}
-                    onChange={(e) => updateMember(cls.id, m.id, { visibility: e.target.value as Visibility })}
-                  >
-                    {VISIBILITIES.map(({ v, label }) => <option key={v} value={v}>{label}</option>)}
-                  </select>
-                  <input
-                    className="mge-seq-input mge-seq-input-wide"
-                    value={m.text}
-                    onChange={(e) => {
-                      const text = e.target.value;
-                      updateMember(cls.id, m.id, { text, isMethod: text.includes("(") });
-                    }}
-                    placeholder="type name  or  method()"
-                  />
-                  <button className="mge-seq-btn mge-seq-btn-sm mge-seq-btn-danger" onClick={() => deleteMember(cls.id, m.id)}>×</button>
-                </div>
-              ))}
-              {/* Add member footer */}
-              <div className="mge-cls-card-footer">
-                <button className="mge-seq-btn mge-seq-btn-sm" onClick={() => addMember(cls.id)}>+ member</button>
-              </div>
+          {plainClasses.length === 0 && <p className="mge-seq-empty">{t.classDiagram.classesEmpty}</p>}
+          {plainClasses.map(renderCard)}
+        </section>
+
+        {/* ── Objects (UML instances, `:::object`) ── */}
+        <section className="mge-seq-section">
+          <div className="mge-seq-section-header">
+            <span className="mge-seq-section-title">Objects</span>
+            <div className="mge-seq-add-btns">
+              <button className="mge-seq-btn mge-seq-btn-sm" onClick={addObject}>+ object</button>
             </div>
-          ))}
+          </div>
+          {objects.length === 0 && <p className="mge-seq-empty">{t.classDiagram.objectsEmpty}</p>}
+          {objects.map(renderCard)}
         </section>
 
         {/* ── Relations ── */}

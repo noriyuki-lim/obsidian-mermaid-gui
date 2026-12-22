@@ -178,6 +178,7 @@ export const ja = {
   classDiagram: {
     classesEmpty: "No classes. Add one with +.",
     relationsEmpty: "No relations. Add one with +.",
+    objectsEmpty: "No objects. Add one with +.",
   },
   er: {
     entitiesEmpty: "No entities defined. Add one with +.",
