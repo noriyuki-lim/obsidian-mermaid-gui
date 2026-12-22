@@ -1382,6 +1382,22 @@ body.theme-dark .mge-seq-badge-raw {
 }
 
 .mge-cls-vis-select { min-width: 90px; }
+.mge-cls-kind-select { min-width: 80px; }
+.mge-cls-object-name { text-decoration: underline; }
+
+/* ---------- UML objects in rendered class diagrams ----------
+   `class alice["alice : Person"]:::object` is drawn as a UML object:
+   - the title is underlined (UML notation for instances);
+   - the empty methods compartment is cut off. Pele (Obsidian's Mermaid
+     renderer) always draws it as an empty 10-unit strip at the bottom,
+     and `hideEmptyMembersBox` only applies when both compartments are empty.
+   Selectors target Pele's output (`g.pele-node.pele-class.<cssClass>`). */
+g.pele-class.object > .pele-label {
+  text-decoration: underline;
+}
+g.pele-class.object {
+  clip-path: inset(0 0 10px 0);
+}
 
 /* ---------- Diagram kind picker (blank-state) ---------- */
 .mge-kind-picker-body {

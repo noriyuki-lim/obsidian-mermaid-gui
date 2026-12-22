@@ -87,7 +87,7 @@ sequenceDiagram
 | Gantt chart            | `gantt`                            | ✅ Interactive canvas                                                       |
 | Kanban board           | `kanban`                           | ✅ Interactive canvas                                                       |
 | Sequence diagram       | `sequenceDiagram`                  | ✅ Form + live preview                                                      |
-| Class diagram          | `classDiagram`                     | ✅ Form + live preview                                                      |
+| Class diagram          | `classDiagram`                     | ✅ Form + live preview (incl. UML objects, see below)                       |
 | State diagram          | `stateDiagram-v2` / `stateDiagram` | ✅ Form + live preview                                                      |
 | Pie chart              | `pie`                              | ✅ Form + live preview                                                      |
 | Sankey diagram         | `sankey-beta`                      | ✅ Form + live preview                                                      |
@@ -100,6 +100,24 @@ sequenceDiagram
 | Radar chart            | `radar-beta`                       | ✅ Form, but no live preview (Obsidian's bundled Mermaid doesn't render it) |
 | Treemap / Venn diagram | `treemap-beta` / `venn-beta`       | ⚠️ Source-only (structured data, no visual canvas or form yet)             |
 | Anything else          | —                                  | ⚠️ Plain source-text editor                                                |
+
+### UML objects in class diagrams
+
+Mermaid has no object-diagram type, so objects (instances) are written as classes with a label and the `object` CSS class:
+
+```mermaid
+classDiagram
+  class Player {
+    -balance : int
+    -prediction : String
+  }
+  class alice["alice : Player"]:::object {
+    balance = 95
+    prediction = "even"
+  }
+```
+
+The class editor lists them in a separate **Objects** section (`+ object`). Choosing an existing class as the object's type pre-fills one `attribute = ` line per attribute of that class. In the rendered diagram the object title is underlined and the empty methods compartment is hidden, as in UML object diagrams.
 
 ## How to use
 

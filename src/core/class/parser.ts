@@ -15,6 +15,9 @@ import type {
  * Supported constructs (Task 23/24):
  *   class ClassName
  *   class ClassName { <<annotation>>; +type member; +method() }
+ *   class ClassName["label"]:::cssClass   (label / cssClass optional, also with `{`)
+ *   <<annotation>> ClassName
+ *   cssClass "ClassA,ClassB" cssClass
  *   ClassName : +type member   (inline member)
  *   ClassA <|-- ClassB
  *   ClassA "1" o-- "0..*" ClassB : label
@@ -53,6 +56,25 @@ export const parseClassDiagram = (source: string): ParseOutcome<ClassDiagramIR> 
   // Track which class names have already been declared to avoid duplicate ClassDef items
   const classNamesSeen = new Set<string>();
 
+  const findClass = (name: string): ClassDef | undefined => {
+    for (const it of items) {
+      if (it.type === "class" && it.name === name) return it;
+    }
+    return undefined;
+  };
+
+  /** Declare a class once; later declarations only fill in label / cssClass / annotation. */
+  const upsertClass = (name: string, patch: Partial<Omit<ClassDef, "type" | "name">> = {}) => {
+    if (!classNamesSeen.has(name)) {
+      classNamesSeen.add(name);
+      items.push({ type: "class", name });
+    }
+    const def = findClass(name)!;
+    if (patch.label !== undefined) def.label = patch.label;
+    if (patch.cssClass !== undefined) def.cssClass = patch.cssClass;
+    if (patch.annotation !== undefined) def.annotation = patch.annotation;
+  };
+
   let i = headerIdx + 1;
   while (i < rawLines.length) {
     const original = rawLines[i];
@@ -66,14 +88,11 @@ export const parseClassDiagram = (source: string): ParseOutcome<ClassDiagramIR> 
       continue;
     }
 
-    // --- Block class: `class Name {` ---
-    const blockClassM = /^class\s+([A-Za-z_][\w]*)\s*(?:\[.*?\])?\s*\{/.exec(line);
+    // --- Block class: `class Name["label"]:::cls {` (label and cssClass optional) ---
+    const blockClassM = new RegExp(CLASS_HEAD + "\\s*\\{").exec(line);
     if (blockClassM) {
       const className = blockClassM[1];
-      if (!classNamesSeen.has(className)) {
-        classNamesSeen.add(className);
-        items.push({ type: "class", name: className });
-      }
+      upsertClass(className, headerPatch(blockClassM));
       i++;
       while (i < rawLines.length) {
         const inner = rawLines[i].trim();
@@ -105,13 +124,37 @@ export const parseClassDiagram = (source: string): ParseOutcome<ClassDiagramIR> 
       continue;
     }
 
-    // --- Simple class: `class Name` (no brace) ---
-    const simpleClassM = /^class\s+([A-Za-z_][\w]*)(?:\s*\[.*?\])?\s*$/.exec(line);
+    // --- Simple class: `class Name["label"]:::cls` (no brace) ---
+    const simpleClassM = new RegExp(CLASS_HEAD + "\\s*$").exec(line);
     if (simpleClassM) {
-      const className = simpleClassM[1];
-      if (!classNamesSeen.has(className)) {
-        classNamesSeen.add(className);
-        items.push({ type: "class", name: className });
+      upsertClass(simpleClassM[1], headerPatch(simpleClassM));
+      i++;
+      continue;
+    }
+
+    // --- Standalone annotation: `<<interface>> Name` ---
+    const annoLineM = /^<<(.+?)>>\s*([A-Za-z_][\w]*)\s*;?$/.exec(line);
+    if (annoLineM) {
+      upsertClass(annoLineM[2], { annotation: annoLineM[1] });
+      i++;
+      continue;
+    }
+
+    // --- cssClass statement: `cssClass "A,B" cls` ---
+    const cssClassM = /^cssClass\s+"([^"]+)"\s+([A-Za-z_][\w-]*)\s*;?$/.exec(line);
+    if (cssClassM) {
+      const names = cssClassM[1].split(",").map((n) => n.trim());
+      const cls = cssClassM[2];
+      const valid = names.every((n) => /^[A-Za-z_][\w]*$/.test(n));
+      // Only one cssClass per class is modelled; anything else stays verbatim.
+      const conflict = names.some((n) => {
+        const def = findClass(n);
+        return def?.cssClass !== undefined && def.cssClass !== cls;
+      });
+      if (valid && !conflict) {
+        for (const n of names) upsertClass(n, { cssClass: cls });
+      } else {
+        items.push({ type: "raw", line: original });
       }
       i++;
       continue;
@@ -145,10 +188,7 @@ export const parseClassDiagram = (source: string): ParseOutcome<ClassDiagramIR> 
     const inlineM = /^([A-Za-z_][\w]*)\s*:\s*(.+)$/.exec(line);
     if (inlineM) {
       const className = inlineM[1];
-      if (!classNamesSeen.has(className)) {
-        classNamesSeen.add(className);
-        items.push({ type: "class", name: className });
-      }
+      upsertClass(className);
       const member = parseMember(className, inlineM[2].trim());
       if (member) {
         items.push(member);
@@ -169,6 +209,21 @@ export const parseClassDiagram = (source: string): ParseOutcome<ClassDiagramIR> 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * `class Name`, optionally followed by a label (`["text"]`, or `[text]`) and a
+ * `:::cssClass` shorthand. Groups: 1 name, 2 quoted label, 3 bare label, 4 cssClass.
+ */
+const CLASS_HEAD =
+  '^class\\s+([A-Za-z_][\\w]*)\\s*(?:\\[\\s*"([^"]*)"\\s*\\]|\\[([^\\]]*)\\])?\\s*(?::::\\s*([A-Za-z_][\\w-]*))?';
+
+const headerPatch = (m: RegExpExecArray): Partial<ClassDef> => {
+  const patch: Partial<ClassDef> = {};
+  const label = m[2] ?? m[3]?.trim();
+  if (label !== undefined) patch.label = label;
+  if (m[4]) patch.cssClass = m[4];
+  return patch;
+};
 
 const parseMember = (className: string, text: string): ClassMember | null => {
   const m = /^([+\-#~]?)(.+)$/.exec(text);

@@ -5,7 +5,18 @@ export interface ClassDef {
   type: "class";
   name: string;
   annotation?: string;
+  /** Display label from `class Name["label"]`, without the quotes. */
+  label?: string;
+  /** CSS class from `class Name:::cls` or `cssClass "Name" cls`. */
+  cssClass?: string;
 }
+
+/**
+ * CSS class that marks a class node as a UML object (instance), e.g.
+ * `class alice["alice : Person"]:::object`. The editor shows such nodes as
+ * objects (name : Type, attribute values) and styles.css underlines the title.
+ */
+export const OBJECT_CSS_CLASS = "object";
 
 /**
  * A member (attribute or method) attached to a class.
